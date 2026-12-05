@@ -338,7 +338,7 @@ function createIsland(env) {
     place();
     const m = env.media(), playing = m?.status === 'Playing';
     const lyrics = env.lyrics();
-    const live = m ? Math.max(0, m.pos + (playing ? Date.now() - m.at : 0)) : 0;
+    const live = m ? Math.max(0, m.pos + (playing && !m.still ? Date.now() - m.at : 0)) : 0;
     if (lyrics?.lines?.length && !lyrics.instrumental && m) {
       const pos = drag ? drag.ms + (env.position() - live) : env.position();   // dragging: the lines follow the bar
       let i = -1;

@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import https from 'node:https';
 import zlib from 'node:zlib';
+import { simplified } from './hanzi.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
@@ -363,7 +364,8 @@ const PROVIDERS = {
 // Scores follow Lyricify's CompareHelper: name, artists and duration up to 7 each, album 0.4x, rescaled when a
 // field is missing; above 11 counts as a match.
 export const splitArtists = (s) => (s ?? '').split(/\s*(?:,|、|&|;|\/|，| feat\.? | ft\.? | x | × | and )\s*/i).map((a) => a.trim()).filter(Boolean);
-const normName = (s) => s.toLowerCase().trim().replace(/[’`]/g, "'").replace(/，/g, ',').replace(/[（[【]/g, '(').replace(/[）\]】]/g, ')')
+// names compared in simplified characters: a catalogue (Apple Music's in Hong Kong or Taiwan) may write 討厭紅樓夢
+const normName = (s) => simplified(s).toLowerCase().trim().replace(/[’`]/g, "'").replace(/，/g, ',').replace(/[（[【]/g, '(').replace(/[）\]】]/g, ')')
   .replace(/\s+/g, ' ').replace(/ ?\( ?/g, '(').replace(/ \)/g, ')');
 
 function similarity(x, y) {          // longest common subsequence over the longer length, 0..100
@@ -399,7 +401,7 @@ function nameScore(a, b) {
 }
 
 function artistScore(x, y) {
-  x = x.map((s) => s.toLowerCase()); y = y.map((s) => s.toLowerCase());
+  x = x.map((s) => simplified(s).toLowerCase()); y = y.map((s) => simplified(s).toLowerCase());
   if (!x.length || !y.length) return null;
   const variant = (p, q) => p === q || (p.length === q.length && p.length <= 4 && [...p].filter((c, i) => c === q[i]).length >= p.length - 1);
   const n = y.filter((b) => x.some((a) => variant(a, b))).length;

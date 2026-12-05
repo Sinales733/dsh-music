@@ -1,7 +1,7 @@
 {
   "name": "dsh-whale-music",
   "description": "Your own music, in step with the AI: lyrics in the running indicator, volume that steps back while the AI waits for you",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "icon": "./icon.svg",
   "type": "module",
   "main": "lib/index.js",
@@ -15,6 +15,7 @@
     "icon.svg",
     "lib/index.js",
     "lib/lyrics.js",
+    "lib/hanzi.js",
     "lib/ncm.js",
     "lib/mood.js",
     "lib/songs.js",

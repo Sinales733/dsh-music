@@ -1,6 +1,6 @@
 // Build dsh-music into lib/:
 //   lib/client.js  browser half, src/client/* concatenated into the DSH lazy client-module format
-//   lib/index.js, lib/lyrics.js, lib/bridge.ps1  host half, copied as they are
+//   lib/index.js, lib/lyrics.js, lib/hanzi.js, lib/bridge.ps1 ...  host half, copied as they are
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,6 @@ ${body.split('\n').map((l) => (l ? '\t\t' + l : l)).join('\n')}
 });
 `;
 fs.writeFileSync(path.join(root, 'lib/client.js'), client);
-for (const f of ['index.js', 'lyrics.js', 'ncm.js', 'songs.js', 'mood.js', 'bridge.ps1']) fs.copyFileSync(path.join(root, 'src/host', f), path.join(root, 'lib', f));
+for (const f of ['index.js', 'lyrics.js', 'hanzi.js', 'ncm.js', 'songs.js', 'mood.js', 'bridge.ps1']) fs.copyFileSync(path.join(root, 'src/host', f), path.join(root, 'lib', f));
 const size = (f) => fs.statSync(path.join(root, 'lib', f)).size;
 console.log(['client.js', 'index.js', 'lyrics.js', 'bridge.ps1'].map((f) => `${f} ${(size(f) / 1024).toFixed(1)}KB`).join(', '));

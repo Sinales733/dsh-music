@@ -36,7 +36,15 @@ const procOf = (app) => (app ? PROCS.find(([rx]) => rx.test(app))?.[1] ?? /([^\\
 // play modes as shuffle + repeat (Windows' media controls keep the two apart)
 const MODES = { order: { shuffle: false, repeat: 'None' }, list: { shuffle: false, repeat: 'List' }, one: { shuffle: false, repeat: 'Track' }, shuffle: { shuffle: true, repeat: 'List' } };
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
-const livePos = (m) => (m.at > 946684800000 ? m.pos + (m.status === 'Playing' ? Date.now() - m.at : 0) : Infinity);
+const livePos = (m) => (m.at > 946684800000 ? m.pos + (m.status === 'Playing' && !m.still ? Date.now() - m.at : 0) : Infinity);
+// Apple Music writes the album after the artist ("デビット・タオ — 黑色柳丁") and leaves the album empty. With nothing
+// left to play it reports a "song" named for that (未在播放, Not Playing), paused, with no artist and no length:
+// nothing is playing.
+function appleMedia(m) {
+  if (!m.artist && !m.album && !(m.dur > 0) && m.status !== 'Playing') return null;
+  const i = m.album ? -1 : (m.artist ?? '').indexOf(' — ');
+  return i > 0 ? { ...m, artist: m.artist.slice(0, i), album: m.artist.slice(i + 3) } : m;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The same song title, give or take width, case, spacing and punctuation, or one inside the other (NetEase may add a
 // translation or "(feat. …)" on one side). An unknown name (an older log) counts as the same.
@@ -181,6 +189,8 @@ class Core {
   }
 
   setMedia(raw) {
+    this.player = !!raw;                     // a player is there, even with nothing in it to play
+    if (raw && /applemusic/i.test(raw.app)) raw = appleMedia(raw);
     const prevRaw = this.rawMedia;
     this.rawMedia = raw;
     let m = raw && /cloudmusic/i.test(raw.app) ? this.withNcm(raw) : raw;
@@ -188,13 +198,21 @@ class Core {
     if (m && prevRaw && raw.at > 946684800000 && songKey(raw) !== songKey(prevRaw) && raw.at === prevRaw.at && raw.pos === prevRaw.pos && m.at === raw.at) {
       m = { ...m, pos: 0, at: Date.now() };
     }
+    // Going on after a pause, a player may say "playing" with its last update still the pause's (Apple Music, for a
+    // moment): its place counts from when it was seen to go on, not from the pause.
+    if (m && m.status !== 'Playing') this.pausedSeen = { key: songKey(m), t: Date.now() };
+    else if (m && m.at === raw.at && raw.at > 946684800000 && this.pausedSeen?.key === songKey(m) && raw.at < this.pausedSeen.t) {
+      this.pausedSeen.from ??= Date.now();
+      m = { ...m, at: this.pausedSeen.from };
+    }
+    if (m && /applemusic/i.test(m.app)) m = this.appleClock(m);
     // No timeline at all, not even a time it was updated (KuGou, when the bridge does not know its build and cannot
     // read its place): no place in the song is known, the song is shown by its name (noPos).
     if (m && !(m.dur > 0) && !(m.at > 946684800000)) m = { ...m, noPos: true };
     const prevProc = procOf(this.state.media?.app), proc = procOf(m?.app);
     const prevKey = songKey(this.state.media);
     this.state.media = m && { app: m.app, proc, title: m.title, artist: m.artist, album: m.album, status: m.status, pos: m.pos, at: m.at, dur: m.dur, ncmId: m.ncmId,
-      next: m.next !== false, prev: m.prev !== false, seek: m.seek === true, shuffle: m.shuffle ?? null, repeat: m.repeat ?? null, ...(m.noPos ? { noPos: true } : {}) };
+      next: m.next !== false, prev: m.prev !== false, seek: m.seek === true, shuffle: m.shuffle ?? null, repeat: m.repeat ?? null, ...(m.noPos ? { noPos: true } : {}), ...(m.still ? { still: true } : {}) };
     if (!m) this.state.cover = null;
     if (m?.exe && this.settings.player?.exe !== m.exe) this.set({ player: { app: m.app, exe: m.exe } });
     if (m && this.pendingPlay > Date.now() && m.status !== 'Playing') { this.pendingPlay = 0; this.send({ c: 'play' }); }
@@ -247,6 +265,29 @@ class Core {
     if (this.changing && this.state.media) this.state.media.changing = true;
     this.updateBeat();
     this.pushState();
+  }
+
+  // Apple Music tells its place in whole seconds, and late. Measured against the sound itself (2026-12-05): a report
+  // comes about every 1.027 s and adds one second, so its place runs 2.7% slow, now and then skipping a second ahead
+  // to catch up part of the way; the reports trail the sound by 0.6 to 1.7 s, the furthest-on of them by 0.25 to 0.6 s
+  // (the first moving report of a song, the first after a pause, one that catches up). Its place is taken from the
+  // furthest-on report since the song last started, went on or jumped, 0.4 s on, and moves toward a new furthest-on
+  // by at most 150 ms a report, so the lyrics never leap. A song it has to fetch first sits "playing" at 0 for a few
+  // seconds, and goes on saying 0 for up to a second after the sound starts: a song at its very start stands still
+  // (still) until a report shows it moving.
+  appleClock(m) {
+    if (m.status !== 'Playing' || !(m.at > 946684800000)) { this.appleRun = null; return m; }
+    const key = songKey(m), base = m.at - m.pos;          // when the song was at 0, as this report has it
+    let r = this.appleRun;
+    // another song, or a report too far off to be its lateness (1.5 s ahead, 4 s behind): a jump, counted from here
+    if (!r || r.key !== key || r.base - base > 1500 || base - r.base > 4000) r = this.appleRun = { key, base, min: base, moved: false };
+    if (!r.moved) {
+      if (m.pos === 0) return { ...m, still: true };
+      r.moved = true; r.base = r.min = base;              // moving from here on
+    }
+    r.min = Math.min(r.min, base);
+    r.base += Math.max(-150, Math.min(150, r.min - r.base));
+    return { ...m, at: r.base + m.pos - 400 };
   }
 
   unnamed(lyricsKey, m) {
@@ -387,9 +428,10 @@ class Core {
     this.updateBeat();
   }
 
-  // Nothing playing: start the player last seen (Spotify when none was), then press play once it reports in.
+  // Nothing playing: start the player last seen (Spotify when none was), then press play once it reports in. A player
+  // already there with nothing in it (Apple Music at the end of its queue) is pressed play at once.
   launch() {
-    if (this.state.media) { this.send({ c: 'play' }); return; }
+    if (this.state.media || this.player) { this.send({ c: 'play' }); return; }
     this.pendingPlay = Date.now() + 25000;
     this.send({ c: 'launch', path: this.settings.player?.exe || 'spotify:' });
   }
