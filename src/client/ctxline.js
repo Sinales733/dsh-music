@@ -52,7 +52,8 @@ function createContextLine(reduced, { pct: carriedPct } = {}) {
       // the line is drawn in the root's own px: a scaled copy (the settings page's preview) measures smaller on screen
       const k = root.offsetWidth && Math.abs(o.width / root.offsetWidth - 1) > 0.02 ? o.width / root.offsetWidth : 1;
       let left = Infinity, right = -Infinity;
-      for (const e of dock.querySelectorAll(':scope > :not([data-slot]), :scope > [data-slot] > :not(.dshmu-strip)')) {
+      // DSH's readings and meter (an entry sits in [data-slot], and since DSH 0.3 in a [data-slot-item] inside it too)
+      for (const e of dock.querySelectorAll(':scope > :not([data-slot]), :scope > [data-slot] > :not(.dshmu-strip, [data-slot-item]), :scope > [data-slot] > [data-slot-item] > :not(.dshmu-strip)')) {
         const b = e.getBoundingClientRect();
         if (b.width) { left = Math.min(left, b.left); right = Math.max(right, b.right); }
       }

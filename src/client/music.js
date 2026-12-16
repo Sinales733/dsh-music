@@ -15,6 +15,13 @@ const h = React.createElement;
 // The indicator lyric is drawn the way DSH draws its own label: the TextShimmer structure (dsh-client-ui-primitives,
 // MIT) with a copy of the text in the moving highlight. Words change between two solid colours so glyphs stay crisp.
 // The composer row entries copy the statistics pill metrics (ui-chat StatsPills.module.css).
+//
+// A composer row entry's own box (a flex item of the row): DSH 0.3 wraps each entry in a display:contents
+// [data-slot-item] inside the slot's display:contents [data-slot]; DSH 0.2 had the slot's wrapper only. ours() is our
+// strip (rest: what follows it in the selector), theirs() DSH's readings: every other entry, never a wrapper (a
+// wrapper's visibility would carry into what it wraps, our strip too).
+const ours = (dock, rest = '') => `${dock} > [data-slot] > .dshmu-strip${rest}, ${dock} > [data-slot] > [data-slot-item] > .dshmu-strip${rest}`;
+const theirs = (dock) => `${dock} > [data-slot] > :not(.dshmu-strip, [data-slot-item]), ${dock} > [data-slot] > [data-slot-item] > :not(.dshmu-strip)`;
 const CSS = `
 /* The indicator lyric lies over DSH's label ("Deep diving …"), where the label starts; the two cross-fade. */
 [data-chat-running] [class*="runningText"], [data-dshmu-pv-running] [class*="runningText"] { transition: opacity .16s ease .06s; }
@@ -25,7 +32,8 @@ const CSS = `
 :is([data-chat-running], [data-dshmu-pv-running]).dshmu-on .dshmu-ts { opacity: 1; visibility: visible; transition: opacity .16s ease .06s, visibility 0s; }
 /* Shown again as it was (DSH rebuilt the indicator or the composer row while the music went on): no fades. */
 [data-dshmu-still] [class*="runningText"], [data-dshmu-still] .dshmu-ts, [data-dshmu-still] .dshmu-ts *,
-[data-composer-dock][data-dshmu-still] > *, [data-composer-dock][data-dshmu-still] > [data-slot] > *, [data-dshmu-still] .dshmu-strip * { transition: none !important; }
+[data-composer-dock][data-dshmu-still] > *, ${theirs('[data-composer-dock][data-dshmu-still]')}, ${ours('[data-composer-dock][data-dshmu-still]')},
+[data-dshmu-still] .dshmu-strip * { transition: none !important; }
 [data-dshmu-still] .dshmu-enter, [data-dshmu-still] .dshmu-in, [data-dshmu-still] .dshmu-from-r, [data-dshmu-still] .dshmu-from-l { animation: none !important; }
 .dshmu-c { display: block; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .dshmu-d { position: absolute; inset: 0; overflow: clip; pointer-events: none; user-select: none; }
@@ -111,23 +119,23 @@ button.dshmu-pill { cursor: pointer; }
    the one coming a moment later), so neither moves the other: the lyric while a song with lyrics plays and the row is
    left alone; the readings while it is hovered, focused or one of its panels is open, and whenever no lyric plays.
    The row spans the composer while the lyric is up, so hovering anywhere along it brings the readings. Slot entries
-   sit inside a display:contents [data-slot] wrapper; the context meter is a direct child. Our entry goes after DSH's
-   readings and before the meter. */
+   sit inside display:contents wrappers (see ours() / theirs()); the context meter is a direct child. Our entry goes
+   after DSH's readings and before the meter. */
 [data-composer-dock]:has(.dshmu-strip) { position: relative; }
-[data-composer-dock]:has(.dshmu-strip) > [data-slot] > .dshmu-strip { order: 1; }
+${ours('[data-composer-dock]')} { order: 1; }
 [data-composer-dock]:has(.dshmu-strip) > :not([data-slot]) { order: 2; }
 [data-composer-dock]:has(.dshmu-strip[data-mode="lyric"]) { align-self: stretch; }
 .dshmu-strip > .dshmu-lyric { position: absolute; left: 50%; top: 4px; bottom: 0; translate: -50% 0; max-width: 100%; }
-[data-composer-dock]:has(.dshmu-strip) > :not([data-slot]), [data-composer-dock]:has(.dshmu-strip) > [data-slot] > :not(.dshmu-strip),
+[data-composer-dock]:has(.dshmu-strip) > :not([data-slot]), ${theirs('[data-composer-dock]:has(.dshmu-strip)')},
 .dshmu-strip > .dshmu-ctrl { transition: opacity .16s ease .06s, visibility 0s; }
 .dshmu-strip > .dshmu-lyric { opacity: 0; visibility: hidden; transition: opacity .12s ease, visibility 0s .12s, width .28s cubic-bezier(.2, .8, .2, 1); }
-[data-composer-dock]:not(:hover, :focus-within, :has([aria-expanded="true"])) > [data-slot] > .dshmu-strip[data-mode="lyric"] > .dshmu-lyric {
+${ours('[data-composer-dock]:not(:hover, :focus-within, :has([aria-expanded="true"]))', '[data-mode="lyric"] > .dshmu-lyric')} {
   opacity: 1; visibility: visible; transition: opacity .16s ease .06s, visibility 0s, width .28s cubic-bezier(.2, .8, .2, 1); }
 /* While the lyric glides to the width of its new line (glideWidth), the text is cut off plainly rather than with "…" */
 .dshmu-lyric[data-dshmu-glide] .dshmu-line { text-overflow: clip; }
 [data-composer-dock]:has(.dshmu-strip[data-mode="lyric"]):not(:hover, :focus-within, :has([aria-expanded="true"])) > :not([data-slot]),
-[data-composer-dock]:has(.dshmu-strip[data-mode="lyric"]):not(:hover, :focus-within, :has([aria-expanded="true"])) > [data-slot] > :not(.dshmu-strip),
-[data-composer-dock]:not(:hover, :focus-within, :has([aria-expanded="true"])) > [data-slot] > .dshmu-strip[data-mode="lyric"] > .dshmu-ctrl {
+${theirs('[data-composer-dock]:has(.dshmu-strip[data-mode="lyric"]):not(:hover, :focus-within, :has([aria-expanded="true"]))')},
+${ours('[data-composer-dock]:not(:hover, :focus-within, :has([aria-expanded="true"]))', '[data-mode="lyric"] > .dshmu-ctrl')} {
   opacity: 0; visibility: hidden; transition: opacity .12s ease, visibility 0s .12s; }
 /* The context line (ctxline.js) on the composer card's bottom edge; DSH's ring hides while ours is drawn */
 [data-dshmu-ctx-root] { position: relative; }
@@ -228,7 +236,7 @@ body[data-ds-dark-theme] .dshmu-isl-tint img[data-on] { opacity: .34; }
 .dshmu-edge-css { position: fixed; inset: 0; border-radius: 8px; pointer-events: none; z-index: 2147483000; will-change: opacity;
   box-shadow: inset 0 0 0 1.5px var(--dshmu-g), inset 0 0 4px 1px color-mix(in srgb, var(--dshmu-g) 80%, transparent),
     inset 0 0 14px 2px color-mix(in srgb, var(--dshmu-g) 45%, transparent); }
-[data-composer-dock][data-dshmu-hold] > [data-slot] > .dshmu-strip > .dshmu-lyric { opacity: 0 !important; visibility: hidden !important; transition: none !important; }
+${ours('[data-composer-dock][data-dshmu-hold]', ' > .dshmu-lyric')} { opacity: 0 !important; visibility: hidden !important; transition: none !important; }
 
 /* The settings page's preview: a copy of the DSH window as it last showed a conversation (the page itself takes the
    conversation's place), with this plugin's things live on it: the lyric row, the running indicator, the window's edge
@@ -277,7 +285,7 @@ html[data-dshmu-bg] .dshmu-pv-app { --dsw-alias-bg-base: transparent;
 @media (prefers-reduced-motion: reduce) {
   .dshmu-d { display: none; } .dshmu-enter, .dshmu-in, .dshmu-from-r, .dshmu-from-l { animation: none !important; }
   .dshmu-ts, .dshmu-strip > *, .dshmu-strip .dshmu-ctrl *, .dshmu-isl *, .dshmu-veil, [data-chat-running] [class*="runningText"],
-  [data-composer-dock]:has(.dshmu-strip) > *, [data-composer-dock]:has(.dshmu-strip) > [data-slot] > * { transition: none !important; }
+  [data-composer-dock]:has(.dshmu-strip) > *, ${theirs('[data-composer-dock]:has(.dshmu-strip)')}, ${ours('[data-composer-dock]')} { transition: none !important; }
 }
 `;
 
