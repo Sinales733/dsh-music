@@ -301,7 +301,7 @@ const LOCALE = {
     translation: '显示翻译', translationHint: '外文歌的歌词后面跟着中文翻译',
     previewNone: '打开一个对话之后，这里会显示 DSH 窗口放歌时的样子', previewMessage: '帮我看看这个函数为什么报错', previewFolders: 'my-app|website|scripts|notes', previewSessions: '整理项目的目录结构|把配置改成从环境变量读|给登录页加记住密码|修一下分页的边界情况|写一份接口文档|优化首页加载速度',
     edgeGlow: '窗口边缘光', edgeGlowHint: '对话时窗口四周的边缘跟着节拍轻轻发亮', off: '关', light: '淡', medium: '中', strong: '浓',
-    duck: '等你批准时的音量', fadeIn: '新歌淡入（Music Coding）', beat: '跟鼓点', beatHint: '鲸尾和背景跟着重拍动',
+    duck: '等你批准时的音量', duckHint: '只调整播放器自己；macOS 支持 Apple Music / Spotify', fadeIn: '新歌淡入（Music Coding）', beat: '跟鼓点', beatHint: '鲸尾和背景跟着重拍动', beatUnavailable: 'macOS 暂不支持系统音频环回采集',
     offsets: '歌词快慢', offsetsHint: '先选播放器，再填它的歌词要提前多少毫秒（负数＝推后）', offsetsPlayer: '播放器',
     player_cloudmusic: '网易云音乐', player_QQMusic: 'QQ 音乐', player_KuGou: '酷狗音乐', player_SodaMusic: '汽水音乐', player_kwmusic: '酷我音乐', player_bodian_pc: '波点音乐', 'player_Microsoft.Media.Player': '媒体播放器',
     model: '判断歌曲情绪用的模型', modelHint: '只在 Music Coding 里、本地测不准时问，每首一次',
@@ -318,7 +318,7 @@ const LOCALE = {
     translation: 'Show translations', translationHint: 'A translation after each line, for songs in other languages',
     previewNone: 'Open a conversation, and the DSH window with the music will show here', previewMessage: 'Why does this function throw?', previewFolders: 'my-app|website|scripts|notes', previewSessions: 'Tidy up the project layout|Read the config from env vars|Remember me on the login page|Fix the pagination edge case|Write the API docs|Speed up the home page',
     edgeGlow: 'Window edge light', edgeGlowHint: 'In a conversation, the window\'s edge lights softly with the beat', off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong',
-    duck: 'Volume while waiting for approval', fadeIn: 'New song fade-in (Music Coding)', beat: 'Follow the beat', beatHint: 'The whale tail and the background move with the kick',
+    duck: 'Volume while waiting for approval', duckHint: 'Only the player itself; Apple Music / Spotify on macOS', fadeIn: 'New song fade-in (Music Coding)', beat: 'Follow the beat', beatHint: 'The whale tail and the background move with the kick', beatUnavailable: 'System-audio loopback capture is not available on macOS yet',
     offsets: 'Lyric timing', offsetsHint: 'Pick a player, then how many ms earlier its lyrics show (negative = later)', offsetsPlayer: 'Player',
     player_cloudmusic: 'NetEase Cloud Music', player_QQMusic: 'QQ Music', player_KuGou: 'KuGou', player_SodaMusic: 'Soda Music', player_kwmusic: 'Kuwo', player_bodian_pc: 'Bodian', 'player_Microsoft.Media.Player': 'Media Player',
     model: 'Model for song moods', modelHint: 'Asked only in Music Coding, once per song, when measuring is not enough',
@@ -350,12 +350,19 @@ const CARRY_KEY = 'dsh-music:carry', CARRY_MS = 20000;   // state handed to the 
 
 function createMusic(remote, t) {
   let media, cover = null, lyrics = null, lyricsStatus = null, settings = {}, aiIdle = false, mood = null, raf = 0, busy = null;
+  let whaleOwnsLyrics = document.documentElement.hasAttribute('data-dshw-music-active');
+  function onWhaleOwnership() {
+    const next = document.documentElement.hasAttribute('data-dshw-music-active');
+    if (next === whaleOwnsLyrics) return;
+    whaleOwnsLyrics = next;
+    kick();
+  }
   // The song's lyrics are on their way until this time: the row is up meanwhile, naming the song (a song starting, or
   // changing: the host clears the lyrics before the next song's arrive), so it and the context line come in once, and
   // do not fold back and out again on a song change. Given up after LYRICS_WAIT.
   let expect = 0;
   const LYRICS_WAIT = 8000;
-  // A player that drops out of Windows' list for a moment (between two tracks) is not gone: wait this long first.
+  // A player that drops out of the system's Now Playing list between tracks is not gone: wait this long first.
   const MEDIA_GRACE = 1000;
   let gone = 0, heard = false, song = null;
   const lifetime = new AbortController();
@@ -422,7 +429,8 @@ function createMusic(remote, t) {
             // on (re)connecting, put the host right about the approval card: it may still hold the music down for
             // one this page no longer shows (a reload), or have let go while one is still waiting
             if (!synced) { synced = true; waiting = awaitingApproval(); if (!!ev.waiting !== waiting) command(waiting ? 'approval-on' : 'approval-off'); }
-            if (ev.settings && JSON.stringify(ev.settings) !== JSON.stringify(settings)) { settings = ev.settings; for (const f of settingsListeners) f(); }
+            const nextSettings = ev.settings && { ...ev.settings, beatSupported: ev.beatSupported !== false };
+            if (nextSettings && JSON.stringify(nextSettings) !== JSON.stringify(settings)) { settings = nextSettings; for (const f of settingsListeners) f(); }
             background();
             island?.update();
             glow.update();
@@ -526,8 +534,8 @@ function createMusic(remote, t) {
   const ROW_HOLD = 1500;
   let offSince = 0;
   function syncRow() {
-    let m = media === undefined ? undefined : lyricRow() ? 'lyric' : media === null ? 'idle' : 'off';   // undefined: no report yet
-    if (rowMode === 'lyric' && m === 'off' && media?.status !== 'Paused' && !media?.changing) {
+    let m = media === undefined ? undefined : whaleOwnsLyrics ? 'off' : lyricRow() ? 'lyric' : media === null ? 'idle' : 'off';   // undefined: no report yet
+    if (!whaleOwnsLyrics && rowMode === 'lyric' && m === 'off' && media?.status !== 'Paused' && !media?.changing) {
       const now = performance.now();
       if (!offSince) { offSince = now; setTimeout(kick, ROW_HOLD + 30); }
       if (now - offSince < ROW_HOLD) m = 'lyric';
@@ -566,6 +574,7 @@ function createMusic(remote, t) {
     return next - end > 9000 && pos > end + 6000 ? null : l;
   }
   function paintIndicator(host, pos, l) {
+    if (whaleOwnsLyrics) l = null;
     const fresh = !host.querySelector('.dshmu-ts');
     const slot = l && shimmerOf(host);
     if (fresh && slot && lineKey(l) === indKey) holdStill(host);   // a new indicator showing the line the last one did
@@ -951,12 +960,12 @@ function createMusic(remote, t) {
       row(t('lyricsOn'), t('lyricsOnHint'), h(Switch, { checked: s.lyrics !== false, label: t('lyricsOn'), onChange: (v) => setSettings({ lyrics: v }) })),
       row(t('translation'), t('translationHint'), h(Switch, { checked: s.translation !== false, disabled: s.lyrics === false, label: t('translation'), onChange: (v) => setSettings({ translation: v }) })),
       row(t('edgeGlow'), t('edgeGlowHint'), h(Switch, { checked: s.edgeGlow !== false, label: t('edgeGlow'), onChange: (v) => setSettings({ edgeGlow: v }) })),
-      row(t('duck'), null, h('label', { className: 'dshmu-range' },
+      row(t('duck'), t('duckHint'), h('label', { className: 'dshmu-range' },
         h('input', { type: 'range', min: 0, max: 100, step: 5, value: duck, 'aria-label': t('duck'), onChange: (e) => setSettings({ duck: Number(e.target.value) / 100 }) }),
         h('span', null, `${duck}%`))),
       MUSIC_CODING && row(t('fadeIn'), null, seg('fade', t('fadeIn'), String(s.fadeIn ?? 8),
         ['5', '8', '10'].map((v) => ({ value: v, label: `${v}s` })), (v) => setSettings({ fadeIn: Number(v) }))),
-      row(t('beat'), t('beatHint'), h(Switch, { checked: s.beat !== false, label: t('beat'), onChange: (v) => setSettings({ beat: v }) })),
+      row(t('beat'), t(s.beatSupported === false ? 'beatUnavailable' : 'beatHint'), h(Switch, { checked: s.beatSupported !== false && s.beat !== false, disabled: s.beatSupported === false, label: t('beat'), onChange: (v) => setSettings({ beat: v }) })),
       row(t('offsets'), t('offsetsHint'), h('div', { className: 'dshmu-offsets' },
         h('select', { className: 'dshmu-select', value: player, 'aria-label': t('offsetsPlayer'), onChange: (e) => setPick(e.target.value) },
           players.map((p) => h('option', { key: p, value: p }, s.offsets?.[p] ? `${playerName(p)}（${signed(s.offsets[p])}）` : playerName(p)))),
@@ -1148,6 +1157,7 @@ function createMusic(remote, t) {
   });
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy'] });
   document.addEventListener('input', onInput, true);
+  document.addEventListener('dsh-whale-music/ownership', onWhaleOwnership);
   checkBusy();
   void watch();
 
@@ -1157,6 +1167,7 @@ function createMusic(remote, t) {
     observer.disconnect();
     removeEventListener('pagehide', onPageHide);
     document.removeEventListener('input', onInput, true);
+    document.removeEventListener('dsh-whale-music/ownership', onWhaleOwnership);
     clearInterval(typingTimer);
     clearTimeout(gone);
     clearTimeout(wantTimer);

@@ -20,6 +20,7 @@
     "lib/mood.js",
     "lib/songs.js",
     "lib/bridge.ps1",
+    "lib/bridge.macos.js",
     "lib/client.js",
     "cordis.patch.yml",
     "README.md",
@@ -33,7 +34,8 @@
   },
   "homepage": "https://github.com/Sinales733/dsh-music",
   "os": [
-    "win32"
+    "win32",
+    "darwin"
   ],
   "dsh": {
     "client": {
