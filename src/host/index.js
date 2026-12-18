@@ -1,4 +1,4 @@
-// dsh-music host half. Runs the Windows bridge (bridge.ps1) and the lyrics engine, and serves the browser half
+// dsh-music host half. Runs the platform bridge and the lyrics engine, and serves the browser half
 // through one Remote service, "dshMusic":
 //   watch(signal)            stream of events: { t: 'state', ... }, { t: 'lyrics', lyrics }, { t: 'beat', s }
 //   command(action, signal)  'ai-busy' | 'ai-idle' | 'approval-on' | 'approval-off' | 'typing <0..1>' | 'swell'
@@ -19,15 +19,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const name = 'dsh-whale-music';
 
 const DEFAULTS = { micApps: 'Typeless' };
-// What the user can change on the plugin's page; kept in %LOCALAPPDATA%\dsh-music\settings.json.
+// What the user can change on the plugin's page; kept in dsh-music's application-data directory.
 const LYRICS_RETRY = [15000, 60000, 180000, 600000];   // when a lyrics source could not be reached
-const SETTINGS = { musicCoding: false, backdrop: 0.32, duck: 0.5, fadeIn: 8, beat: true, translation: true, lyrics: true, offsets: {}, moodModel: 'haiku', player: null };
+const SETTINGS = { musicCoding: false, backdrop: 0, duck: 0.5, fadeIn: 8, beat: true, translation: true, lyrics: true, offsets: {}, moodModel: 'haiku', player: null };
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 // Music Coding is set aside for now (2026-11-16): its switch is gone from the page and it stays off whatever was saved.
 // Set to true (here and MUSIC_CODING in src/client/music.js) to bring it back.
 const MUSIC_CODING = false;
 
-// Player process for per-app volume, from the SMTC app id.
+// Player process for per-app volume, from the system media application id.
 // a player's media id (its program, or a Store app's id) to the process that plays its sound (for its volume)
 const PROCS = [[/spotify/i, 'Spotify'], [/cloudmusic|netease/i, 'cloudmusic'], [/qqmusic/i, 'QQMusic'], [/applemusic|apple\.music/i, 'AppleMusic'], [/kugou/i, 'KuGou'], [/foobar/i, 'foobar2000'],
   [/sodamusic|汽水音乐/i, 'SodaMusic'], [/tidal/i, 'TIDAL'], [/deezer/i, 'Deezer'], [/amazon.?music/i, 'Amazon Music'], [/th-ch\.youtube-music|youtube.?music/i, 'YouTube Music'],
@@ -64,7 +64,7 @@ class Core {
     this.settings = { ...SETTINGS, ...saved, offsets: { ...saved.offsets } };
     if (!MUSIC_CODING) this.settings.musicCoding = false;
     this.songs = new SongArchive({ llm, log, model: this.settings.moodModel });
-    this.state = { media: null, cover: null, lyricsStatus: 'idle', mic: false, aiIdle: false, waiting: false, level: 1, mood: null, settings: this.settings };
+    this.state = { media: null, cover: null, lyricsStatus: 'idle', mic: false, aiIdle: false, waiting: false, level: 1, mood: null, beatSupported: process.platform === 'win32', settings: this.settings };
     this.typing = 0;            // Music Coding: how far typing has brought the music back while the AI waits (0..1)
     this.skips = 0;
     this.audibleMs = 0;
@@ -100,8 +100,15 @@ class Core {
   }
 
   start() {
-    const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'bridge.ps1'), '-MicApps', this.config.micApps];
-    const p = spawn('powershell.exe', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const mac = process.platform === 'darwin';
+    const args = mac ? [path.join(here, 'bridge.macos.js')]
+      : ['-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'bridge.ps1'), '-MicApps', this.config.micApps];
+    // Desktop can run plugins inside Electron. ELECTRON_RUN_AS_NODE makes its executable run the child as plain Node;
+    // the variable is harmless for the Node executable used by Web and headless hosts.
+    const p = spawn(mac ? process.execPath : 'powershell.exe', args, {
+      stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+      ...(mac ? { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } } : {}),
+    });
     this.bridge = p;
     this.bridgeAt = Date.now();
     this.buf = '';
@@ -155,7 +162,7 @@ class Core {
     this.subs.clear();
   }
 
-  emit(ev) { for (const s of this.subs) s.push(ev); }
+  emit(ev) { for (const s of this.subs) s.push(ev); this.onEvent?.(ev); }
   pushState() { this.emit({ t: 'state', ...this.state }); }
 
   onBridge(m) {
@@ -171,6 +178,11 @@ class Core {
   }
 
   setCover(file) {
+    if (!file) {
+      this.state.cover = null;
+      this.pushState();
+      return;
+    }
     fs.readFile(file, (err, buf) => {
       if (err) return;
       this.state.cover = `data:${buf[0] === 0x89 ? 'image/png' : 'image/jpeg'};base64,${buf.toString('base64')}`;
@@ -190,10 +202,10 @@ class Core {
 
   setMedia(raw) {
     this.player = !!raw;                     // a player is there, even with nothing in it to play
-    if (raw && /applemusic/i.test(raw.app)) raw = appleMedia(raw);
+    if (raw && process.platform === 'win32' && /applemusic/i.test(raw.app)) raw = appleMedia(raw);
     const prevRaw = this.rawMedia;
     this.rawMedia = raw;
-    let m = raw && /cloudmusic/i.test(raw.app) ? this.withNcm(raw) : raw;
+    let m = raw && process.platform === 'win32' && /cloudmusic/i.test(raw.app) ? this.withNcm(raw) : raw;
     // a new song reported with the last one's timeline (QQ Music, for a second after a change): it starts now
     if (m && prevRaw && raw.at > 946684800000 && songKey(raw) !== songKey(prevRaw) && raw.at === prevRaw.at && raw.pos === prevRaw.pos && m.at === raw.at) {
       m = { ...m, pos: 0, at: Date.now() };
@@ -205,7 +217,7 @@ class Core {
       this.pausedSeen.from ??= Date.now();
       m = { ...m, at: this.pausedSeen.from };
     }
-    if (m && /applemusic/i.test(m.app)) m = this.appleClock(m);
+    if (m && process.platform === 'win32' && /applemusic/i.test(m.app)) m = this.appleClock(m);
     // No timeline at all, not even a time it was updated (KuGou, when the bridge does not know its build and cannot
     // read its place): no place in the song is known, the song is shown by its name (noPos).
     if (m && !(m.dur > 0) && !(m.at > 946684800000)) m = { ...m, noPos: true };
@@ -348,7 +360,7 @@ class Core {
   }
 
   updateBeat() {
-    const on = !!(this.settings.beat && this.state.media?.status === 'Playing');
+    const on = !!(this.state.beatSupported && this.settings.beat && this.state.media?.status === 'Playing');
     if (on !== this.beatOn) { this.beatOn = on; this.send({ c: 'beat', on }); }
   }
 
@@ -536,16 +548,29 @@ function fileLogger(base) {
 }
 
 export function apply(ctx, config = {}) {
-  if (process.platform !== 'win32') return;               // the bridge is Windows-only; stay out of the way elsewhere
+  if (!['win32', 'darwin'].includes(process.platform)) return;   // no system media bridge on other platforms
   const log = fileLogger(typeof ctx.logger === 'function' ? ctx.logger('dsh-whale-music') : undefined);
   log.info('loaded');
   // DSH's model service, used only by Music Coding to ask a song's mood. Attached in a child of its own once it
   // exists, never as a dependency of the plugin itself (a declared inject held the whole Desktop start-up back).
   let llm;
   const core = new Core(config ?? {}, log, () => llm);
+  // Optional in-process integration for sibling plugins. These events do not add a Remote subscriber, so an idle widget
+  // cannot keep approval ducking alive after the last visible music page closes.
+  const publish = (ev) => {
+    if (!['state', 'lyrics', 'unavailable'].includes(ev.t) || typeof ctx.emit !== 'function') return;
+    try { ctx.emit('dsh-whale-music/event', ev); } catch (e) { log.warn('integration event: %s', e?.message ?? e); }
+  };
+  core.onEvent = publish;
+  const resync = () => {
+    publish({ t: 'state', ...core.state });
+    publish({ t: 'lyrics', lyrics: core.lyrics });
+  };
+  ctx.on?.('dsh-whale-music/resync', resync);
+  resync();
   try {
     ctx.inject?.(['llm'], (child) => { llm = child.llm; log.info('model service ready'); child.effect(() => () => { llm = undefined; }); });
   } catch (e) { log.warn('model service: %s', e?.message ?? e); }
   ctx.reflect.provide('dshMusic', new MusicService(core));
-  ctx.effect(() => () => core.dispose());
+  ctx.effect(() => () => { publish({ t: 'unavailable' }); core.onEvent = null; core.dispose(); });
 }

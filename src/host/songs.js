@@ -1,12 +1,15 @@
 // Song archive for Music Coding: how each song feels, A quiet / B medium / C lively (D unknown).
 // Measured first from the bridge's beat reports while the song is audible; a song that has no measurement when a
 // decision needs it is asked once of a small model (Haiku by default) through DSH's LLM service. Kept in
-// %LOCALAPPDATA%\dsh-music\songs.json.
+// the platform application-data directory's dsh-music/songs.json.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { MOOD_SYSTEM, moodPrompt, parseMood, excerptOf } from './mood.js';
 
-export const DATA_DIR = path.join(process.env.LOCALAPPDATA ?? process.env.TEMP ?? '.', 'dsh-music');
+const APP_DATA = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')
+  : process.env.LOCALAPPDATA ?? process.env.TEMP ?? '.';
+export const DATA_DIR = path.join(APP_DATA, 'dsh-music');
 const FILE = path.join(DATA_DIR, 'songs.json');
 const MEASURE_MS = 25000;                 // audible time needed before a measurement counts
 
